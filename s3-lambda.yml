@@ -1,0 +1,76 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Lambda + S3 Event Trigger to move files from abc/ to xyz/
+
+Resources:
+  MoveFileLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: MoveFileLambdaRole
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: S3AccessPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: arn:aws:s3:::appy-707264479908/*
+
+  MoveFileLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: MoveFileLambda
+      Runtime: python3.9
+      Handler: index.lambda_handler
+      Role: !GetAtt MoveFileLambdaRole.Arn
+      Code:
+        ZipFile: |
+          import boto3
+          s3 = boto3.client('s3')
+
+          def lambda_handler(event, context):
+              for record in event['Records']:
+                  bucket_name = record['s3']['bucket']['name']
+                  source_key = record['s3']['object']['key']
+
+                  if source_key.startswith("abc/"):
+                      destination_key = source_key.replace("abc/", "xyz/", 1)
+
+                      s3.copy_object(
+                          Bucket=bucket_name,
+                          CopySource={'Bucket': bucket_name, 'Key': source_key},
+                          Key=destination_key
+                      )
+                      s3.delete_object(Bucket=bucket_name, Key=source_key)
+                      print(f"Moved {source_key} → {destination_key}")
+
+  S3EventTrigger:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: appy-707264479908
+      NotificationConfiguration:
+        LambdaConfigurations:
+          - Event: s3:ObjectCreated:Put
+            Filter:
+              S3Key:
+                Rules:
+                  - Name: prefix
+                    Value: abc/
+            Function: !GetAtt MoveFileLambda.Arn
+
+  LambdaPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref MoveFileLambda
+      Action: lambda:InvokeFunction
+      Principal: s3.amazonaws.com
+      SourceArn: arn:aws:s3:::appy-707264479908
